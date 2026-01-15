@@ -1,126 +1,126 @@
-// --- CONFIGURAZIONE ---
 const GOOGLE_SHEET_ENDPOINT = "https://script.google.com/macros/s/AKfycbz3zKoOeTOHkXj7UH9SLZCmHQQAteHViouUkcH7t457UOqYSkcFDif3dh9JEnb5Ch2_/exec";
 
 const q = s => document.querySelector(s);
 let catalogoMezzi = {};
-let intervalloTimer;
+let mezzoSelezionato = null;
+let timerInterval;
 
-// 1. Caricamento Database Targhe
+// 1. Carica i mezzi e crea i pulsanti
 async function caricaAnagrafica() {
     try {
-        const res = await fetch(GOOGLE_SHEET_ENDPOINT);
+        const res = await fetch(GOOGLE_SHEET_ENDPOINT + "?t=" + Date.now());
         catalogoMezzi = await res.json();
-        q('#status-badge').innerText = "Database Pronto";
+        
+        const container = q('#mezzi-container');
+        container.innerHTML = ""; // Svuota il caricamento
+        
+        Object.keys(catalogoMezzi).forEach(targa => {
+            const modello = catalogoMezzi[targa];
+            const div = document.createElement('div');
+            div.className = 'mezzo-item';
+            div.innerHTML = `<b>${targa}</b>${modello}`;
+            div.onclick = () => selezionaMezzo(targa, modello, div);
+            container.appendChild(div);
+        });
+
+        q('#status-badge').innerText = "Sistema Pronto";
     } catch(e) {
-        q('#status-badge').innerText = "Errore Connessione";
+        q('#status-badge').innerText = "Errore Database";
+        q('#mezzi-container').innerText = "Errore caricamento mezzi";
     }
 }
 
-// 2. Logica del Timer
-function startTimer(oraInizioISO) {
-    if (intervalloTimer) clearInterval(intervalloTimer);
-    const inizio = new Date(oraInizioISO).getTime();
-    
-    intervalloTimer = setInterval(() => {
-        const ora = new Date().getTime();
-        const diff = ora - inizio;
-        
-        const h = Math.floor(diff / 3600000).toString().padStart(2, '0');
-        const m = Math.floor((diff % 3600000) / 60000).toString().padStart(2, '0');
-        const s = Math.floor((diff % 60000) / 1000).toString().padStart(2, '0');
-        
+function selezionaMezzo(targa, modello, elemento) {
+    // Rimuovi selezione precedente
+    document.querySelectorAll('.mezzo-item').forEach(el => el.classList.remove('selected'));
+    // Aggiungi nuova selezione
+    elemento.classList.add('selected');
+    mezzoSelezionato = { targa, modello };
+}
+
+function updateTimer(oraInizioISO) {
+    const start = new Date(oraInizioISO).getTime();
+    if (timerInterval) clearInterval(timerInterval);
+    timerInterval = setInterval(() => {
+        const now = new Date().getTime();
+        const d = now - start;
+        const h = Math.floor(d / 3600000).toString().padStart(2, '0');
+        const m = Math.floor((d % 3600000) / 60000).toString().padStart(2, '0');
+        const s = Math.floor((d % 60000) / 1000).toString().padStart(2, '0');
         q('#timer-count').innerText = `${h}:${m}:${s}`;
     }, 1000);
 }
 
-// 3. Invio Dati a Google
-async function inviaAGoogle(dati) {
-    const formBody = Object.keys(dati).map(key => encodeURIComponent(key) + '=' + encodeURIComponent(dati[key])).join('&');
+async function inviaPost(dati) {
+    const body = Object.keys(dati).map(k => encodeURIComponent(k) + '=' + encodeURIComponent(dati[k])).join('&');
     return fetch(GOOGLE_SHEET_ENDPOINT, {
         method: 'POST',
         mode: 'no-cors',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
-        body: formBody
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: body
     });
 }
 
-// 4. Gestione Input Targa
-q('#targa').oninput = function() {
-    const t = this.value.toUpperCase().trim();
-    const m = catalogoMezzi[t];
-    q('#modello-display').innerText = m ? "✅ " + m : "Targa non riconosciuta";
-    q('#modello-display').style.color = m ? "green" : "red";
-};
-
-// 5. Click Pulsante START/STOP
 q('#btnMain').onclick = async function() {
-    const sessioneAttiva = localStorage.getItem('sessione_id');
-    const btn = this;
-    
-    if (!sessioneAttiva) {
+    const sid = localStorage.getItem('sessione_id');
+    if (!sid) {
         const dip = q('#dipendente').value.trim();
-        const tar = q('#targa').value.toUpperCase().trim();
-        const mod = catalogoMezzi[tar] || "Mezzo Sconosciuto";
-
-        if (!dip || !tar) { alert("Compila tutti i campi!"); return; }
-
-        btn.disabled = true;
-        btn.innerText = "...";
-
-        const oraISO = new Date().toISOString();
-        const nuovoId = "S-" + Date.now();
+        if (!dip) return alert("Inserisci il tuo nome!");
+        if (!mezzoSelezionato) return alert("Seleziona un mezzo dalla lista!");
+        
+        this.disabled = true;
+        this.innerText = "...";
+        const ora = new Date().toISOString();
+        const id = "S-" + Date.now();
 
         try {
-            await inviaAGoogle({
-                azione: 'inizio',
-                id_sessione: nuovoId,
-                dipendente: dip,
-                targa: tar,
-                modello: mod,
-                note: q('#note').value
+            await inviaPost({ 
+                azione: 'inizio', 
+                id_sessione: id, 
+                dipendente: dip, 
+                targa: mezzoSelezionato.targa, 
+                modello: mezzoSelezionato.modello, 
+                note: q('#note').value 
             });
-            
-            localStorage.setItem('sessione_id', nuovoId);
-            localStorage.setItem('sessione_info', JSON.stringify({ dipendente: dip, targa: tar, modello: mod, oraInizio: oraISO }));
-            aggiornaInterfaccia();
-        } catch(e) { alert("Errore connessione"); }
+            localStorage.setItem('sessione_id', id);
+            localStorage.setItem('sessione_info', JSON.stringify({ dip, tar: mezzoSelezionato.targa, mod: mezzoSelezionato.modello, ora }));
+            aggiornaUI();
+        } catch(e) { alert("Errore invio"); }
     } else {
-        if(!confirm("Confermi la chiusura del servizio?")) return;
-        btn.disabled = true;
-        btn.innerText = "...";
-
+        if (!confirm("Terminare il servizio?")) return;
+        this.disabled = true;
         try {
-            await inviaAGoogle({ azione: 'fine', id_sessione: sessioneAttiva });
-            clearInterval(intervalloTimer);
+            await inviaPost({ azione: 'fine', id_sessione: sid });
             localStorage.clear();
-            aggiornaInterfaccia();
+            clearInterval(timerInterval);
+            aggiornaUI();
         } catch(e) { alert("Errore chiusura"); }
     }
-    btn.disabled = false;
+    this.disabled = false;
 };
 
-// 6. Aggiornamento UI
-function aggiornaInterfaccia() {
+function aggiornaUI() {
     const sid = localStorage.getItem('sessione_id');
+    const btn = q('#btnMain');
     if (sid) {
         const info = JSON.parse(localStorage.getItem('sessione_info'));
         q('#setup-area').style.display = 'none';
         q('#active-area').style.display = 'block';
-        q('#display-mezzo').innerText = info.modello;
-        q('#display-targa').innerText = info.targa;
-        q('#display-ora').innerText = new Date(info.oraInizio).toLocaleTimeString('it-IT');
-        q('#btnMain').innerText = "STOP";
-        q('#btnMain').classList.add('danger');
-        startTimer(info.oraInizio);
+        q('#display-mezzo').innerText = info.mod;
+        q('#display-targa').innerText = info.tar;
+        q('#display-ora').innerText = new Date(info.ora).toLocaleTimeString();
+        btn.innerText = "STOP";
+        btn.classList.add('danger');
+        updateTimer(info.ora);
     } else {
         q('#setup-area').style.display = 'block';
         q('#active-area').style.display = 'none';
-        q('#btnMain').innerText = "START";
-        q('#btnMain').classList.remove('danger');
-        q('#targa').value = "";
+        btn.innerText = "START";
+        btn.classList.remove('danger');
+        mezzoSelezionato = null;
         q('#note').value = "";
-        q('#timer-count').innerText = "00:00:00";
+        caricaAnagrafica(); // Ricarica la lista per sicurezza
     }
 }
 
-window.onload = () => { caricaAnagrafica(); aggiornaInterfaccia(); };
+window.onload = () => { caricaAnagrafica(); aggiornaUI(); };
